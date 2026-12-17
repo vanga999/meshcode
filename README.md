@@ -4,9 +4,29 @@ English · [简体中文文档索引](README.zh-CN.md)
 
 **See how code changes affect business behavior.**
 
-Meshcode is a planned desktop app for individual developers who review code with AI. Compare revisions in one Git repository or across a group of repositories. Trace a change to its callers, downstream effects, and business rules, then check the findings against the source. You can also ask how the current system works without selecting a diff.
+Meshcode is a desktop app in development for individual developers who review code with AI. Compare revisions in one Git repository or across a group of repositories. Trace a change to its callers, downstream effects, and business rules, then check the findings against the source. You can also ask how the current system works without selecting a diff.
 
-**Status** — Product design. No desktop release is available yet.
+**Status** — Early desktop build for macOS. The design documents include planned work.
+
+## Run locally
+
+Use Node.js 24.15 or newer, pnpm 12, and Git.
+
+```sh
+pnpm install
+pnpm exec install-electron
+pnpm dev
+```
+
+1. Add a trusted Git repository or select a parent directory to create a group. Meshcode scans its immediate children.
+2. Select a commit in **History**. Shift-click another commit to change the base. Use **Working tree** for uncommitted changes.
+3. In **Review**, choose the range for each repository. **Context** includes reference matches, **Exclude** omits the repository. Save committed targets as a snapshot.
+4. Configure one connection in **Reviewers**. Use the absolute path to a trusted, signed-in Codex or Claude Code CLI, or enter an OpenAI-compatible base URL (including any version prefix), model ID, and optional API key. The app appends `/chat/completions`. Switching endpoints clears the stored key.
+5. Preview and edit the material before sending it. **Reports** saves the input and response locally and exports both to Markdown. **Explore** supports questions about search matches without a diff.
+
+**Privacy and limits.** CLI tools may use cloud services. Use only trusted repositories and executables. Inspect every preview for secrets. API keys use Electron secure storage, while review inputs and reports are stored as local plaintext. The app samples patches and searches pinned commits for text matches. Working tree searches use HEAD. Dependency maps match declarations in up to 60 npm, Maven, and Go manifests per repository. Verify inferred calls and AI citations manually.
+
+Run `pnpm test` for automated tests and `pnpm build` for type checking and the desktop build.
 
 ## Documentation
 
