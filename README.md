@@ -38,3 +38,7 @@ Run `pnpm test` for automated tests and `pnpm build` for type checking and the d
 | [Sample cross-repository review](docs/example-review.md) | [多仓库评审报告示例](docs/example-review.zh-CN.md) |
 
 [MIT License](LICENSE)
+
+## Skills
+
+Open Skills to import a local folder containing SKILL.md or preview a public GitHub skill. Bind it globally or per project. Try [manifest-audit](examples/skills/manifest-audit) on a group, or use automatic local analysis with bundled dependency-cruiser and Maven, Go and npm manifest matching. Review skills share one request. Only the instructions are imported. Scripts, MCP tools and linked resources are disabled. Inspect the preview before sending. Skills and reports are stored locally in plain text. See the [Chinese guide](docs/skills.zh-CN.md).

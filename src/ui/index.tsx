@@ -1,11 +1,11 @@
 import { createRoot } from 'react-dom/client'
 import { useEffect, useState, useRef } from 'react'
 import {
+  Puzzle,
   PanelLeft,
   Layers,
   FolderGit2,
   FileText,
-  LayoutGrid,
   Bot,
   Plus,
   RefreshCw,
@@ -23,6 +23,9 @@ import { fetchRow, loaded, type Row } from './workspace'
 import { HistoryView } from './history'
 import { Explore, Review, Reports, Preview } from './review'
 import { MapPanel } from './map'
+import { Skills } from './skills'
+import { emptyLibrary, instructions, selection, type Library } from '../skills'
+import { automaticGraph, modelEdges, type Graph } from './dependencies'
 import './style.css'
 
 const defaultProfile: Profile = {
@@ -90,6 +93,50 @@ function Desktop({
   const seq = useRef(0)
   const row = rows.find((r) => r.repo.id === focus) ?? rows[0]
   const visible = focus && row ? [row] : rows
+  const [lib, setLibrary] = useState<Library>(() => load('skills.v1', emptyLibrary))
+  const scope = space?.id ?? 'global'
+  const mapId = selection(lib, scope, 'map')[0]
+  const skill = lib.items.find((s) => s.id === mapId)
+  const graphKey = JSON.stringify([
+    scope,
+    mapId,
+    skill?.revision,
+    visible.map((r) => [r.repo.id, r.target, r.log?.head, r.mode === 'Exclude']),
+  ])
+  const [cache, setCache] = useState<{ key: string; graph: Graph }>()
+  const [auto, setAuto] = useState<{ key: string; graph: Graph }>()
+  const [scanning, setScanning] = useState(false)
+  const scanSeq = useRef(0)
+  const manual = cache?.key === graphKey ? cache.graph : undefined
+  const graph = manual ?? (auto?.key === graphKey ? auto.graph : undefined)
+  const needsGraph = !!visible.length && (page === 0 || page === 3) && !manual
+  function analyze(refresh = false) {
+    const seq = ++scanSeq.current
+    setScanning(true)
+    automaticGraph(visible, skill ? 'manifest' : mapId, refresh)
+      .then(
+        (graph) => {
+          if (seq === scanSeq.current) setAuto({ key: graphKey, graph })
+        },
+        (error) => {
+          if (seq === scanSeq.current) msg(errorText(error))
+        },
+      )
+      .finally(() => {
+        if (seq === scanSeq.current) setScanning(false)
+      })
+  }
+  useEffect(() => {
+    if (needsGraph) analyze()
+    else setScanning(false)
+    return () => {
+      scanSeq.current++
+    }
+  }, [needsGraph, graphKey])
+  function saveLibrary(next: Library) {
+    store('skills.v1', next)
+    setLibrary(next)
+  }
   const tabs = [
     t('Overview', '概览'),
     t('History', '历史'),
@@ -235,29 +282,51 @@ function Desktop({
           </div>
         )}
         {row.log ? (
-          <HistoryView
-            key={row.repo.id}
-            r={row}
-            update={(r) => update([r])}
-            reload={(b, n) =>
-              resolve(
-                Promise.all(
-                  rows.map((r) =>
-                    r === row
-                      ? fetchRow(row.repo, b, n).then((next) => ({
-                          ...next,
-                          mode: next.error ? next.mode : r.mode,
-                        }))
-                      : r,
+          <>
+            <button
+              className="outline"
+              disabled={!row.log.commits.length || row.mode === 'Exclude'}
+              onClick={() =>
+                preview(
+                  instructions(lib, scope, ['history']) +
+                    row.repo.name +
+                    ' · ' +
+                    t('Latest loaded commits (up to 50)', '已加载的最近提交（最多 50 条）') +
+                    '\n' +
+                    row
+                      .log!.commits.slice(0, 50)
+                      .map((c) => c.id + ' ' + c.title.slice(0, 300))
+                      .join('\n'),
+                )
+              }
+            >
+              <Sparkles />
+              {t('Preview history summary', '预览历史摘要')}
+            </button>
+            <HistoryView
+              key={row.repo.id}
+              r={row}
+              update={(r) => update([r])}
+              reload={(b, n) =>
+                resolve(
+                  Promise.all(
+                    rows.map((r) =>
+                      r === row
+                        ? fetchRow(row.repo, b, n).then((next) => ({
+                            ...next,
+                            mode: next.error ? next.mode : r.mode,
+                          }))
+                        : r,
+                    ),
                   ),
-                ),
-              )
-            }
-            review={() => {
-              pick(row.repo.id)
-              show(3)
-            }}
-          />
+                )
+              }
+              review={() => {
+                pick(row.repo.id)
+                show(3)
+              }}
+            />
+          </>
         ) : (
           <p>{row.error}</p>
         )}
@@ -280,20 +349,6 @@ function Desktop({
           </svg>
           <span>Meshcode</span>
         </div>
-        <button
-          title={t('Workspace', '工作台')}
-          onClick={() => {
-            pick('')
-            show(0)
-          }}
-        >
-          <LayoutGrid />
-          <span>{t('Workspace', '工作台')}</span>
-        </button>
-        <button title={tabs[4]} className={page === 4 && !draft ? 'active' : ''} onClick={() => show(4)}>
-          <FileText />
-          <span>{t('All reports', '全部报告')}</span>
-        </button>
         <div className="trees">
           {sidebar(true)}
           {sidebar(false)}
@@ -305,6 +360,10 @@ function Desktop({
         >
           <Bot />
           <span>{t('Reviewers', '评审员')}</span>
+        </button>
+        <button title="Skills" className={page === 6 && !draft ? 'active' : ''} onClick={() => show(6)}>
+          <Puzzle />
+          <span>Skills</span>
         </button>
         <hr />
         <Footer
@@ -359,6 +418,8 @@ function Desktop({
                 edit()
               }}
             />
+          ) : page === 6 ? (
+            <Skills lib={lib} current={space?.id} spaces={spaces} save={saveLibrary} />
           ) : page === 5 && config ? (
             <Reviewer saved={setConfig} config={config} />
           ) : page === 4 ? (
@@ -392,10 +453,14 @@ function Desktop({
             <Explore
               key={JSON.stringify(visible.map((r) => [r.repo.id, r.target, r.mode]))}
               rows={visible}
-              preview={preview}
+              preview={(s) => preview(instructions(lib, scope, ['explore']) + s)}
             />
           ) : page === 3 ? (
             <Review
+              scanning={scanning || (!graph && needsGraph)}
+              lib={lib}
+              scope={scope}
+              graph={graph}
               key={focus || space.id}
               rows={visible}
               change={update}
@@ -428,6 +493,17 @@ function Desktop({
                 </button>
               </div>
               <MapPanel
+                key={graphKey}
+                skill={skill}
+                scanning={scanning}
+                refresh={() => {
+                  if (manual) setCache(undefined)
+                  else analyze(true)
+                }}
+                graph={graph}
+                manual={!!manual}
+                preview={preview}
+                apply={(g) => setCache({ key: graphKey, graph: g })}
                 rows={visible}
                 open={(id) => {
                   pick(id)
@@ -498,12 +574,40 @@ function Desktop({
       {input && config && (
         <Preview
           input={input}
-          name={page === 2 ? workspaceName + ' · Q&A' : reportName}
+          name={
+            page === 0
+              ? workspaceName + ' · Dependency map'
+              : page === 1
+                ? workspaceName + ' · History'
+                : page === 2
+                  ? workspaceName + ' · Q&A'
+                  : reportName
+          }
           config={config}
           close={() => preview('')}
           done={(r) => {
             preview('')
             setReports([r, ...reports])
+            if (page === 0 && skill) {
+              try {
+                setCache({
+                  key: graphKey,
+                  graph: {
+                    source: skill.name + ' @ ' + skill.revision + ' · AI',
+                    edges: modelEdges(r.body, visible),
+                  },
+                })
+                msg('')
+              } catch {
+                msg(
+                  t(
+                    'Invalid dependency JSON. Kept the previous map. Response saved in reports.',
+                    '依赖结果格式无效，保留原图。回复已保存到报告。',
+                  ),
+                )
+              }
+              return
+            }
             select(r.id)
             show(4)
           }}
