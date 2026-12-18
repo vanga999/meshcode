@@ -19,7 +19,7 @@ import {
 import type { Config, Repo, Space, Report } from '../shared'
 import { Language, load, store, useText, errorText } from './language'
 import { Personal, Reviewer, Footer, type Profile } from './settings'
-import { fetchRow, loaded, type Row } from './workspace'
+import { fetchRow, loaded, short, type Row } from './workspace'
 import { HistoryView } from './history'
 import { Explore, Review, Reports, Preview } from './review'
 import { MapPanel } from './map'
@@ -58,6 +58,24 @@ function Root() {
     <Language.Provider value={current.zh}>
       <Desktop profile={profile} draft={draft} edit={edit} save={save} dark={dark} />
     </Language.Provider>
+  )
+}
+function ChangedFilesBadge({ row }: { row: Row }) {
+  const t = useText()
+  const error = row.error || row.issue
+  if (error) return <span className="badge red" title={error}>!</span>
+  if (row.mode === 'Exclude')
+    return <span className="badge" title={t('Excluded from review', '已排除出评审范围')}>—</span>
+  if (!row.files)
+    return <span className="badge" title={t('Counting changed files…', '正在统计变更文件…')}>…</span>
+
+  const count = row.files.length
+  const base = row.base === 'EMPTY' ? t('Empty tree', '空目录树') : short(row.base)
+  const target = row.target === 'WORK' ? t('Working tree', '工作区') : short(row.target)
+  return (
+    <span className="badge blue" title={`${t('Comparison', '比较范围')} · ${base} → ${target}`}>
+      {t(`${count} ${count === 1 ? 'file' : 'files'} changed`, `变更 ${count} 个文件`)}
+    </span>
   )
 }
 function Desktop({
@@ -525,14 +543,12 @@ function Desktop({
                       }}
                     >
                       <GitBranch />
-                      <b className="ell">{r.repo.name}</b>
+                      <b className="ell" title={r.repo.name}>{r.repo.name}</b>
                       <div className="grow" />
-                      <small className="ell" title={r.error || r.issue}>
+                      <small className="ell" title={r.log?.current || r.error}>
                         {r.log?.current || r.error}
                       </small>
-                      <span className="badge blue">
-                        {r.issue ? '!' : r.mode === 'Exclude' ? '—' : (r.files?.length ?? '…')}
-                      </span>
+                      <ChangedFilesBadge row={r} />
                       <ChevronRight />
                     </div>
                   ))}
