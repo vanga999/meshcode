@@ -1059,3 +1059,54 @@ summary {
 .avatar-picker .actions {
   justify-content: flex-start;
 }
+.skillLine {
+  display: grid;
+  grid-template-columns: 155px minmax(0, 1fr) auto;
+}
+.skillOptions,
+.skillOptions label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.skillOptions label {
+  margin-right: 10px;
+  overflow-wrap: anywhere;
+}
+.skillOptions input {
+  width: auto;
+  margin: 0;
+}
+.skills {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.skills input:not([type='checkbox']) {
+  margin: 0;
+  min-width: 0;
+}
+.skills button {
+  flex-shrink: 0;
+}
+.skillMapBar {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.skillMapBar button,
+.skillMapBar label {
+  white-space: normal;
+  cursor: pointer;
+}
+.skillLine select {
+  min-width: 0;
+}
+.mapStatus {
+  min-height: 0;
+  padding: 8px 18px;
+  flex-wrap: wrap;
+}
+.mapStatus small[title] {
+  cursor: help;
+  text-decoration: underline dotted;
+}

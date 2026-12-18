@@ -1,3 +1,5 @@
+import { analyzer } from './analyzer'
+import { localSkill, githubSkill } from './skill-import'
 import { app, BrowserWindow, dialog, ipcMain, safeStorage } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join, basename } from 'node:path'
@@ -41,6 +43,14 @@ const repo = (id: string) => {
   if (!found) throw Error('Unknown repository')
   return found.dir
 }
+handle('importSkill', async (url) => {
+  if (url) return githubSkill(url)
+  const { filePaths } = await dialog.showOpenDialog({
+    title: 'Select Skill folder',
+    properties: ['openDirectory'],
+  })
+  return filePaths.length ? localSkill(join(filePaths[0], 'SKILL.md')) : null
+})
 handle('list', () => state.spaces)
 handle('choose', async (group) => {
   const { filePaths } = await dialog.showOpenDialog({
@@ -96,7 +106,9 @@ handle('remove', async (id) => {
 handle('history', ({ id, branch, limit }) => history(repo(id), branch, limit))
 handle('files', (q) => compare(repo(q.id), q))
 handle('patch', (q) => compare(repo(q.id), q))
-handle('manifests', (q) => manifests(repo(q.id), q.ref))
+const scan = analyzer(join(__dirname, 'analyzer'))
+handle('imports', (q) => scan(repo(q.id), q.ref, q.refresh))
+handle('manifests', (q) => manifests(repo(q.id), q.ref, q.refresh))
 handle('search', (q) => search(repo(q.id), q.ref, q.term))
 handle('settings', () => state.config)
 handle('save', async ({ key, ...c }) => {
@@ -164,6 +176,12 @@ handle('exportReport', async (id) => {
       { mode: 0o600 },
     )
 })
+let quitting = false
+app.on('before-quit', () => {
+  quitting = true
+  running?.abort()
+})
+
 function open() {
   const win = new BrowserWindow({
     icon,
@@ -179,6 +197,13 @@ function open() {
       nodeIntegration: false,
     },
   })
+  if (process.platform === 'darwin') {
+    win.on('close', (event) => {
+      if (quitting) return
+      event.preventDefault()
+      win.hide()
+    })
+  }
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.loadURL(entry)
@@ -203,7 +228,11 @@ app
     })
     open()
     app.on('activate', () => {
-      if (!BrowserWindow.getAllWindows().length) open()
+      const [win] = BrowserWindow.getAllWindows()
+      if (!win) return open()
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
     })
   })
   .catch((e) => {
@@ -211,6 +240,5 @@ app
     app.quit()
   })
 app.on('window-all-closed', () => {
-  running?.abort()
-  app.quit()
+  if (process.platform !== 'darwin') app.quit()
 })

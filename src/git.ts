@@ -4,7 +4,7 @@ import { promisify } from 'node:util'
 import { realpath, lstat } from 'node:fs/promises'
 import path from 'node:path'
 const run = promisify(execFile)
-async function git(cwd: string, ...args: string[]) {
+export async function git(cwd: string, ...args: string[]) {
   try {
     return (
       await run(
@@ -47,7 +47,7 @@ export async function root(dir: string) {
     throw Error('请输入非裸 Git 仓库的根目录')
   return cwd
 }
-const checkHash = (id: string) => {
+export const checkHash = (id: string) => {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id)) throw Error('无效的提交 ID')
   return id
 }
@@ -233,10 +233,10 @@ export function parseManifest(file: string, s: string): Manifest | undefined {
   }
 }
 const manifestCache = new Map<string, Manifest[]>()
-export async function manifests(dir: string, ref: string) {
+export async function manifests(dir: string, ref: string, refresh = false) {
   checkHash(ref)
   const key = dir + '@' + ref
-  if (manifestCache.has(key)) return manifestCache.get(key)!
+  if (!refresh && manifestCache.has(key)) return manifestCache.get(key)!
   const files = (await git(dir, 'ls-tree', '-r', '-z', '--name-only', ref))
     .split('\0')
     .filter(

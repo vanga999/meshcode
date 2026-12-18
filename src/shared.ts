@@ -42,6 +42,7 @@ export const config = z.object({
   address: z.string().max(1024),
 })
 export const requests = {
+  importSkill: z.string().max(1024),
   list: z.undefined(),
   choose: z.boolean(),
   add: z.object({ name: z.string().max(100), ids: z.array(id).min(1) }),
@@ -49,7 +50,8 @@ export const requests = {
   history: z.object({ id, branch: z.string(), limit: z.number().int().max(2000) }),
   files: range,
   patch: range.extend({ file: z.string() }),
-  manifests: z.object({ id, ref: hash }),
+  manifests: z.object({ id, ref: hash, refresh: z.boolean().optional() }),
+  imports: z.object({ id, ref: hash, refresh: z.boolean().optional() }),
   search: z.object({ id, ref: hash, term: z.string().min(2).max(120) }),
   settings: z.undefined(),
   save: config.extend({ key: z.string().max(4096).optional() }),
@@ -61,7 +63,9 @@ export const requests = {
   deleteReport: id,
 }
 type Results = {
+  imports: import('./analyzer').Scan
   manifests: import('./git').Manifest[]
+  importSkill: ReturnType<typeof import('./skill-import').parseSkill> | null
   list: Space[]
   choose: Repo[]
   add: Space[]

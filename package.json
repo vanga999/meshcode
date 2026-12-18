@@ -15,13 +15,15 @@
     "dev": "pnpm build && pnpm start",
     "start": "node scripts/start.mjs",
     "typecheck": "tsc --noEmit",
-    "build": "pnpm typecheck && vite build --base ./ && esbuild src/main.ts src/preload.ts --bundle --platform=node --target=node24 --format=cjs --external:electron --outdir=dist/main --out-extension:.js=.cjs && node scripts/mac-app.mjs",
-    "test": "node --test test/*.test.mjs"
+    "build": "pnpm typecheck && vite build --base ./ && esbuild src/main.ts src/preload.ts --bundle --platform=node --target=node24 --format=cjs --external:electron --outdir=dist/main --out-extension:.js=.cjs && node scripts/analysis-build.mjs && node scripts/mac-app.mjs",
+    "test": "node scripts/analysis-build.mjs && node --test test/*.test.mjs"
   },
   "dependencies": {
+    "dependency-cruiser": "18.9.1",
     "lucide-react": "^1.14.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "yaml": "^2.9.1",
     "zod": "^4.4.0"
   },
   "devDependencies": {

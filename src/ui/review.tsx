@@ -2,11 +2,20 @@ import { useState } from 'react'
 import { Bot, Eye, Download, Trash2, Search } from 'lucide-react'
 import { errorText, useText, store, load } from './language'
 import { allowed, clean, range, short, find, type Row, type Snapshot } from './workspace'
-import { dependencies } from './map'
+import { dependencies, type Graph } from './dependencies'
+import { instructions, modules, selection, reviewSlots, type Library, type Binding } from '../skills'
+import { Choices } from './skills'
 import { RefSelect } from './history'
 import type { Config, Report } from '../shared'
 
-export async function collect(rows: Row[], goal: string, term: string, cn: boolean, extras: Set<string>) {
+export async function collect(
+  rows: Row[],
+  goal: string,
+  term: string,
+  cn: boolean,
+  extras: Set<string>,
+  graph?: Graph,
+) {
   const blocks: string[] = [],
     tokens = new Set<string>()
   let budget = 32000
@@ -43,7 +52,7 @@ export async function collect(rows: Row[], goal: string, term: string, cn: boole
         : 'No readable changes. Check the range and file sizes.',
     )
   const terms = term.trim() ? [term.trim()] : [...tokens].filter((s) => s.length >= 4).slice(0, 2)
-  const edges = await dependencies(rows).catch(() => [])
+  const edges = graph?.edges ?? (await dependencies(rows).catch(() => []))
   const links = edges
     .map((e) => [e.from.name, e.to.name, e.label, e.detail].join(' · '))
     .join('\n')
@@ -61,13 +70,25 @@ export async function collect(rows: Row[], goal: string, term: string, cn: boole
       : 'Review behavior changes, triggers, upstream and downstream risks, file evidence, verification steps and coverage gaps.',
     goal,
     input,
-    links ? 'Manifest matches only (not proven runtime paths):\n' + links : '',
+    links
+      ? (graph
+          ? 'Unverified dependency hints · ' +
+            graph.source +
+            (graph.warnings?.length ? ' (partial: ' + graph.warnings.join(', ') + ')' : '')
+          : 'Manifest matches only (not proven runtime paths)') +
+        '\n' +
+        links
+      : '',
     'Partial sample only. Untracked files require opt-in. Code search uses target commits (HEAD for working trees), up to 60 matching lines per repo and 4 per file. Text matches are leads, not confirmed calls. No tests run.',
     ...evidence,
   ].join('\n\n')
 }
 
 export function Review({
+  lib,
+  scope,
+  graph,
+  scanning,
   rows,
   change,
   space,
@@ -75,6 +96,10 @@ export function Review({
   goal,
   setGoal,
 }: {
+  lib: Library
+  scope: string
+  graph?: Graph
+  scanning: boolean
   rows: Row[]
   change: (v: Row[]) => void
   space: string
@@ -87,6 +112,7 @@ export function Review({
     [busy, wait] = useState(false),
     [error, msg] = useState(''),
     [extras, include] = useState(new Set<string>())
+  const [override, configure] = useState<Binding>({})
   const key = 'snapshots.' + space,
     [snaps, save] = useState<Snapshot[]>(() => load(key, [])),
     [label, name] = useState('')
@@ -228,6 +254,36 @@ export function Review({
           </button>
         </div>
       </div>
+      <section className="panel">
+        <div className="bar">
+          <h2>Skills</h2>
+          <span className="grow" />
+          <small>{t('This review only · One combined report', '仅本次评审 · 合并为一份报告')}</small>
+        </div>
+        <div className="line">
+          {scanning
+            ? t('Analyzing dependencies…', '正在分析依赖…')
+            : graph
+              ? t('Dependency evidence', '依赖证据') +
+                ' · ' +
+                graph.source +
+                ' · ' +
+                graph.edges.length +
+                (graph.warnings?.length ? ' · ' + t('Partial results', '部分结果') : '')
+              : t('No dependency data', '暂无依赖数据')}
+        </div>
+        {reviewSlots.map((slot) => (
+          <div key={slot} className="line skillLine">
+            <b>{t(modules[slot][0], modules[slot][1])}</b>
+            <Choices
+              slot={slot}
+              lib={lib}
+              ids={override[slot] ?? selection(lib, scope, slot)}
+              change={(ids) => configure({ ...override, [slot]: ids })}
+            />
+          </div>
+        ))}
+      </section>
       <section className="panel padded">
         <h2>{t('Business requirement', '业务要求')}</h2>
         <textarea
@@ -256,12 +312,15 @@ export function Review({
           {!ready && <small>{t('Select a changed range', '请选择包含变更的版本范围')}</small>}
           <button
             className="primary"
-            disabled={!ready || term.trim().length === 1}
+            disabled={!ready || scanning || term.trim().length === 1}
             onClick={async () => {
               wait(true)
               msg('')
               try {
-                preview(await collect(rows, goal, term, t('en', 'zh') === 'zh', extras))
+                preview(
+                  instructions(lib, scope, reviewSlots, override) +
+                    (await collect(rows, goal, term, t('en', 'zh') === 'zh', extras, graph)),
+                )
               } catch (e) {
                 msg(errorText(e))
               } finally {
@@ -369,7 +428,11 @@ export function Preview({
           )}
         </p>
         <textarea className="mono" disabled={busy} value={text} onChange={(e) => set(e.target.value)} />
-        <small>{text.length} / 65000</small>
+        <small className={text.length > 65000 ? 'red' : ''}>
+          {text.length} / 65000{' '}
+          {text.length > 65000 &&
+            t('Shorten the input or select fewer skills.', '请缩短输入或减少所选技能。')}
+        </small>
         {error && <p className="red">{error}</p>}
         <div className="actions">
           {busy ? (
