@@ -53,6 +53,8 @@ export const requests = {
   manifests: z.object({ id, ref: hash, refresh: z.boolean().optional() }),
   imports: z.object({ id, ref: hash, refresh: z.boolean().optional() }),
   search: z.object({ id, ref: hash, term: z.string().min(2).max(120) }),
+  excerpts: z.object({ id, ref: hash, term: z.string().min(2).max(120) }),
+  plan: z.string().min(1).max(65000),
   settings: z.undefined(),
   save: config.extend({ key: z.string().max(4096).optional() }),
   probe: z.undefined(),
@@ -74,6 +76,8 @@ type Results = {
   files: Change[]
   patch: string
   search: string
+  excerpts: { path: string; text: string }[]
+  plan: string[]
   settings: Config
   save: Config
   probe: string
