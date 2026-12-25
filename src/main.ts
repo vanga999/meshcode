@@ -1,3 +1,4 @@
+import { parsePlan, planning } from './agent'
 import { analyzer } from './analyzer'
 import { localSkill, githubSkill } from './skill-import'
 import { app, BrowserWindow, dialog, ipcMain, safeStorage } from 'electron'
@@ -6,7 +7,7 @@ import { join, basename } from 'node:path'
 import { homedir } from 'node:os'
 import { readFile, writeFile, rename, readdir } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
-import { root, history, compare, search, manifests } from './git'
+import { root, history, compare, search, excerpts, manifests } from './git'
 import { requests, type Repo, type Space, type Report, type Config } from './shared'
 import { run, validate } from './reviewer'
 
@@ -110,6 +111,7 @@ const scan = analyzer(join(__dirname, 'analyzer'))
 handle('imports', (q) => scan(repo(q.id), q.ref, q.refresh))
 handle('manifests', (q) => manifests(repo(q.id), q.ref, q.refresh))
 handle('search', (q) => search(repo(q.id), q.ref, q.term))
+handle('excerpts', (q) => excerpts(repo(q.id), q.ref, q.term))
 handle('settings', () => state.config)
 handle('save', async ({ key, ...c }) => {
   validate({ ...c, hasKey: false })
@@ -137,7 +139,7 @@ async function execute(prompt: string, name?: string) {
     const key = state.secret ? safeStorage.decryptString(Buffer.from(state.secret, 'base64')) : ''
     const body = await run(config, key, prompt, active.signal)
     active.signal.throwIfAborted()
-    if (!name) return 'OK'
+    if (!name) return body
     const report = {
       id: randomUUID(),
       date: new Date().toISOString(),
@@ -154,7 +156,15 @@ async function execute(prompt: string, name?: string) {
     running = undefined
   }
 }
-handle('probe', () => execute('Connection test. Respond only with OK.'))
+handle('probe', async () => {
+  await execute('Connection test. Respond only with OK.')
+  return 'OK'
+})
+handle('plan', async (prompt) => {
+  const result = await execute(prompt + planning)
+  if (typeof result !== 'string') throw Error('Invalid planner response')
+  return parsePlan(result)
+})
 handle('review', ({ name, prompt }) => execute(prompt, name || 'Review'))
 handle('cancel', () => running?.abort())
 handle('reports', () => state.reports)

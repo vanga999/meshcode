@@ -1,3 +1,4 @@
+import type { Draft } from './evidence'
 import { createRoot } from 'react-dom/client'
 import { useEffect, useState, useRef } from 'react'
 import {
@@ -107,6 +108,7 @@ function Desktop({
   const [error, msg] = useState(''),
     [busy, wait] = useState(false),
     [input, preview] = useState(''),
+    [reviewDraft, setDraft] = useState<Draft>(),
     [goal, setGoal] = useState('')
   const seq = useRef(0)
   const row = rows.find((r) => r.repo.id === focus) ?? rows[0]
@@ -483,7 +485,11 @@ function Desktop({
               rows={visible}
               change={update}
               space={focus || space.id}
-              {...{ preview, goal, setGoal }}
+              {...{ goal, setGoal }}
+              preview={(text, details) => {
+                setDraft(details)
+                preview(text)
+              }}
             />
           ) : (
             <>
@@ -590,6 +596,7 @@ function Desktop({
       {input && config && (
         <Preview
           input={input}
+          draft={reviewDraft}
           name={
             page === 0
               ? workspaceName + ' · Dependency map'
@@ -600,8 +607,12 @@ function Desktop({
                   : reportName
           }
           config={config}
-          close={() => preview('')}
+          close={() => {
+            setDraft(undefined)
+            preview('')
+          }}
           done={(r) => {
+            setDraft(undefined)
             preview('')
             setReports([r, ...reports])
             if (page === 0 && skill) {

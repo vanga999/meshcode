@@ -1,88 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Bot, Eye, Download, Trash2, Search } from 'lucide-react'
 import { errorText, useText, store, load } from './language'
-import { allowed, clean, range, short, find, type Row, type Snapshot } from './workspace'
-import { dependencies, type Graph } from './dependencies'
+import { allowed, short, find, type Row, type Snapshot } from './workspace'
+import { collect, trace, type Draft } from './evidence'
+import { type Graph } from './dependencies'
 import { instructions, modules, selection, reviewSlots, type Library, type Binding } from '../skills'
 import { Choices } from './skills'
 import { RefSelect } from './history'
 import type { Config, Report } from '../shared'
-
-export async function collect(
-  rows: Row[],
-  goal: string,
-  term: string,
-  cn: boolean,
-  extras: Set<string>,
-  graph?: Graph,
-) {
-  const blocks: string[] = [],
-    tokens = new Set<string>()
-  let budget = 32000
-  for (const r of rows) {
-    if (r.mode === 'Exclude') continue
-    const files = r.files ?? []
-    blocks.push('## ' + r.repo.name + ' · ' + r.mode + ' · ' + r.base + ' → ' + r.target)
-    if (r.mode === 'Context') continue
-    let skipped = 0
-    for (const f of files) {
-      if (!allowed(f.path) || (f.newFile && !extras.has(r.repo.id + f.path)) || budget <= 0) {
-        skipped++
-        continue
-      }
-      try {
-        const patch = clean(await window.mesh('patch', { ...range(r), file: f.path }))
-        const text = patch.slice(0, Math.min(9000, budget))
-        budget -= text.length
-        blocks.push(text + (patch.length > text.length ? '\n[truncated]' : ''))
-        if (/\.(java|go|tsx?|jsx?|py|rs|cs|vue|kt)$/i.test(f.path)) {
-          for (const symbol of text.matchAll(/^[+-].*?\b([a-zA-Z_]\w{5,})\s*\(/gm)) tokens.add(symbol[1])
-          tokens.add(f.path.split('/').pop()!.split('.')[0])
-        }
-      } catch {
-        skipped++
-      }
-    }
-    blocks.push('Changed files: ' + files.length + ' · Omitted or unavailable: ' + skipped)
-  }
-  if (budget === 32000)
-    throw Error(
-      cn
-        ? '没有可发送的有效差异，请检查所选范围或文件大小。'
-        : 'No readable changes. Check the range and file sizes.',
-    )
-  const terms = term.trim() ? [term.trim()] : [...tokens].filter((s) => s.length >= 4).slice(0, 2)
-  const edges = graph?.edges ?? (await dependencies(rows).catch(() => []))
-  const links = edges
-    .map((e) => [e.from.name, e.to.name, e.label, e.detail].join(' · '))
-    .join('\n')
-    .slice(0, 2500)
-  const raw = blocks.join('\n')
-  const input = raw.slice(0, 39000) + (raw.length > 39000 ? '\n[truncated]' : '')
-  const evidence = []
-  for (const word of terms) {
-    const text = await find(rows, word)
-    evidence.push('### ' + word + '\n' + text.slice(0, 8000) + (text.length > 8000 ? '\n[truncated]' : ''))
-  }
-  return [
-    cn
-      ? '请用中文评审。列出行为变化、上下游风险、触发条件、文件证据、验证建议和覆盖缺口。'
-      : 'Review behavior changes, triggers, upstream and downstream risks, file evidence, verification steps and coverage gaps.',
-    goal,
-    input,
-    links
-      ? (graph
-          ? 'Unverified dependency hints · ' +
-            graph.source +
-            (graph.warnings?.length ? ' (partial: ' + graph.warnings.join(', ') + ')' : '')
-          : 'Manifest matches only (not proven runtime paths)') +
-        '\n' +
-        links
-      : '',
-    'Partial sample only. Untracked files require opt-in. Code search uses target commits (HEAD for working trees), up to 60 matching lines per repo and 4 per file. Text matches are leads, not confirmed calls. No tests run.',
-    ...evidence,
-  ].join('\n\n')
-}
 
 export function Review({
   lib,
@@ -103,7 +28,7 @@ export function Review({
   rows: Row[]
   change: (v: Row[]) => void
   space: string
-  preview: (v: string) => void
+  preview: (v: string, details: Draft) => void
   goal: string
   setGoal: (s: string) => void
 }) {
@@ -112,6 +37,10 @@ export function Review({
     [busy, wait] = useState(false),
     [error, msg] = useState(''),
     [extras, include] = useState(new Set<string>())
+  const [pinned, pin] = useState(new Set<string>())
+  const preparation = useRef<AbortController | null>(null)
+  useEffect(() => () => preparation.current?.abort(), [])
+  const [deep, setDeep] = useState(false)
   const [override, configure] = useState<Binding>({})
   const key = 'snapshots.' + space,
     [snaps, save] = useState<Snapshot[]>(() => load(key, [])),
@@ -143,198 +72,259 @@ export function Review({
     change(rows.map((r) => (r.mode === 'Exclude' ? r : { ...r, [side]: s.refs[r.repo.id] })))
   }
   return (
-    <fieldset className="stack" disabled={busy}>
-      <h1>{t('New review', '新建评审')}</h1>
-      <div className="panel">
-        <div className="bar">
-          <h2>{t('Compare revisions', '版本对比')}</h2>
-          <span className="grow" />
-          {(['base', 'target'] as const).map((side) => (
-            <select key={side} value="" onChange={(e) => apply(side, Number(e.target.value))}>
-              <option value="" disabled>
-                {side === 'base' ? t('Base snapshot', '基线快照') : t('Target snapshot', '目标快照')}
-              </option>
-              {snaps.map((s, i) => (
-                <option key={i} value={i}>
-                  {s.name}
+    <>
+      {busy && (
+        <button onClick={() => preparation.current?.abort()}>{t('Cancel preparation', '取消准备')}</button>
+      )}
+      <fieldset className="stack" disabled={busy}>
+        <h1>{t('New review', '新建评审')}</h1>
+        <div className="panel">
+          <div className="bar">
+            <h2>{t('Compare revisions', '版本对比')}</h2>
+            <span className="grow" />
+            {(['base', 'target'] as const).map((side) => (
+              <select key={side} value="" onChange={(e) => apply(side, Number(e.target.value))}>
+                <option value="" disabled>
+                  {side === 'base' ? t('Base snapshot', '基线快照') : t('Target snapshot', '目标快照')}
                 </option>
-              ))}
-            </select>
-          ))}
-          <button
-            className="outline"
-            onClick={() => change(rows.map((r) => ({ ...r, target: r.log?.head || 'WORK' })))}
-          >
-            {t('Latest HEAD', '本地最新 HEAD')}
-          </button>
-        </div>
-        <div className="line head tabular">
-          <span>{t('Repository', '仓库')}</span>
-          <span>{t('Mode', '模式')}</span>
-          <span>{t('Base', '基线')}</span>
-          <span>{t('Target', '目标')}</span>
-          <span>{t('Files', '文件')}</span>
-        </div>
-        {rows.map((r) => (
-          <div key={r.repo.id}>
-            <div className="line tabular">
-              <b className="ell" title={r.repo.dir}>
-                {r.repo.name}
-              </b>
-              <select
-                aria-label={r.repo.name + ' mode'}
-                disabled={!r.log}
-                value={r.mode}
-                onChange={(e) => patch(r, { mode: e.target.value as Row['mode'] })}
-              >
-                {['Review', 'Context', 'Exclude'].map((m, i) => (
-                  <option key={m} value={m}>
-                    {t(m, ['评审', '上下文', '排除'][i])}
+                {snaps.map((s, i) => (
+                  <option key={i} value={i}>
+                    {s.name}
                   </option>
                 ))}
               </select>
-              {r.mode !== 'Exclude' && (
-                <>
-                  {r.mode === 'Review' ? (
-                    <RefSelect base r={r} change={(base) => patch(r, { base })} />
-                  ) : (
-                    <span>—</span>
-                  )}
-                  <RefSelect r={r} change={(target) => patch(r, { target })} />
-                  <small>{r.mode === 'Context' ? '—' : (r.files?.length ?? '…')}</small>
-                </>
+            ))}
+            <button
+              className="outline"
+              onClick={() => change(rows.map((r) => ({ ...r, target: r.log?.head || 'WORK' })))}
+            >
+              {t('Latest HEAD', '本地最新 HEAD')}
+            </button>
+          </div>
+          <div className="line head tabular">
+            <span>{t('Repository', '仓库')}</span>
+            <span>{t('Mode', '模式')}</span>
+            <span>{t('Base', '基线')}</span>
+            <span>{t('Target', '目标')}</span>
+            <span>{t('Files', '文件')}</span>
+          </div>
+          {rows.map((r) => (
+            <div key={r.repo.id}>
+              <div className="line tabular">
+                <b className="ell" title={r.repo.dir}>
+                  {r.repo.name}
+                </b>
+                <select
+                  aria-label={r.repo.name + ' mode'}
+                  disabled={!r.log}
+                  value={r.mode}
+                  onChange={(e) => patch(r, { mode: e.target.value as Row['mode'] })}
+                >
+                  {['Review', 'Context', 'Exclude'].map((m, i) => (
+                    <option key={m} value={m}>
+                      {t(m, ['评审', '上下文', '排除'][i])}
+                    </option>
+                  ))}
+                </select>
+                {r.mode !== 'Exclude' && (
+                  <>
+                    {r.mode === 'Review' ? (
+                      <RefSelect base r={r} change={(base) => patch(r, { base })} />
+                    ) : (
+                      <span>—</span>
+                    )}
+                    <RefSelect r={r} change={(target) => patch(r, { target })} />
+                    <small>{r.mode === 'Context' ? '—' : (r.files?.length ?? '…')}</small>
+                  </>
+                )}
+              </div>
+              {(r.issue || r.error) && <p className="red">{r.issue || r.error}</p>}
+              {r.mode === 'Review' && !!r.files?.length && (
+                <details>
+                  <summary>{t('Prioritize changed files', '优先纳入变更文件')}</summary>
+                  <div className="choices">
+                    {r.files
+                      .filter((f) => allowed(f.path) && (!f.newFile || extras.has(r.repo.id + f.path)))
+                      .map((f) => {
+                        const key = r.repo.id + f.path
+                        return (
+                          <label className="row" key={key}>
+                            <input
+                              type="checkbox"
+                              checked={pinned.has(key)}
+                              onChange={(e) => {
+                                const next = new Set(pinned)
+                                if (e.target.checked) next.add(key)
+                                else next.delete(key)
+                                pin(next)
+                              }}
+                            />
+                            {f.path}
+                          </label>
+                        )
+                      })}
+                  </div>
+                </details>
+              )}
+              {r.mode === 'Review' && r.files?.some((f) => f.newFile) && (
+                <details>
+                  <summary>{t('Include untracked files', '选择未跟踪文件')}</summary>
+                  {r.files
+                    .filter((f) => f.newFile && allowed(f.path))
+                    .map((f) => {
+                      const id = r.repo.id + f.path
+                      return (
+                        <label className="row" key={id}>
+                          <input
+                            type="checkbox"
+                            checked={extras.has(id)}
+                            onChange={(e) => {
+                              const n = new Set(extras)
+                              if (e.target.checked) n.add(id)
+                              else n.delete(id)
+                              include(n)
+                            }}
+                          />
+                          {f.path}
+                        </label>
+                      )
+                    })}
+                </details>
               )}
             </div>
-            {(r.issue || r.error) && <p className="red">{r.issue || r.error}</p>}
-            {r.mode === 'Review' && r.files?.some((f) => f.newFile) && (
-              <details>
-                <summary>{t('Include untracked files', '选择未跟踪文件')}</summary>
-                {r.files
-                  .filter((f) => f.newFile && allowed(f.path))
-                  .map((f) => {
-                    const id = r.repo.id + f.path
-                    return (
-                      <label className="row" key={id}>
-                        <input
-                          type="checkbox"
-                          checked={extras.has(id)}
-                          onChange={(e) => {
-                            const n = new Set(extras)
-                            if (e.target.checked) n.add(id)
-                            else n.delete(id)
-                            include(n)
-                          }}
-                        />
-                        {f.path}
-                      </label>
-                    )
-                  })}
-              </details>
-            )}
-          </div>
-        ))}
-        <div className="bar">
-          <input
-            maxLength={64}
-            placeholder={t('Target snapshot name', '目标快照名称')}
-            value={label}
-            onChange={(e) => name(e.target.value)}
-          />
-          <button
-            className="outline"
-            disabled={
-              !label.trim() ||
-              snaps.some((s) => s.name === label.trim()) ||
-              !rows.some((r) => r.mode !== 'Exclude') ||
-              rows.some((r) => r.mode !== 'Exclude' && r.target === 'WORK')
-            }
-            onClick={snapshot}
-          >
-            {t('Save snapshot', '保存快照')}
-          </button>
-        </div>
-      </div>
-      <section className="panel">
-        <div className="bar">
-          <h2>Skills</h2>
-          <span className="grow" />
-          <small>{t('This review only · One combined report', '仅本次评审 · 合并为一份报告')}</small>
-        </div>
-        <div className="line">
-          {scanning
-            ? t('Analyzing dependencies…', '正在分析依赖…')
-            : graph
-              ? t('Dependency evidence', '依赖证据') +
-                ' · ' +
-                graph.source +
-                ' · ' +
-                graph.edges.length +
-                (graph.warnings?.length ? ' · ' + t('Partial results', '部分结果') : '')
-              : t('No dependency data', '暂无依赖数据')}
-        </div>
-        {reviewSlots.map((slot) => (
-          <div key={slot} className="line skillLine">
-            <b>{t(modules[slot][0], modules[slot][1])}</b>
-            <Choices
-              slot={slot}
-              lib={lib}
-              ids={override[slot] ?? selection(lib, scope, slot)}
-              change={(ids) => configure({ ...override, [slot]: ids })}
+          ))}
+          <div className="bar">
+            <input
+              maxLength={64}
+              placeholder={t('Target snapshot name', '目标快照名称')}
+              value={label}
+              onChange={(e) => name(e.target.value)}
             />
-          </div>
-        ))}
-      </section>
-      <section className="panel padded">
-        <h2>{t('Business requirement', '业务要求')}</h2>
-        <textarea
-          rows={3}
-          maxLength={3000}
-          placeholder={t('What must continue working?', '哪些业务行为必须保持兼容？')}
-          value={goal}
-          onChange={(e) => setGoal(e.target.value)}
-        />
-        <input
-          value={term}
-          maxLength={120}
-          onChange={(e) => setTerm(e.target.value)}
-          placeholder={t(
-            'Optional symbol or API route to trace across repositories',
-            '跨仓搜索的方法名或接口路径，可选',
-          )}
-        />
-        <p>
-          {t(
-            'Context repositories contribute matching lines only. Review uses a bounded sample. Inspect the input before sending.',
-            '上下文仓库仅提供匹配行。评审使用有限样本，发送前请核对输入。',
-          )}
-        </p>
-        <div className="actions">
-          {!ready && <small>{t('Select a changed range', '请选择包含变更的版本范围')}</small>}
-          <button
-            className="primary"
-            disabled={!ready || scanning || term.trim().length === 1}
-            onClick={async () => {
-              wait(true)
-              msg('')
-              try {
-                preview(
-                  instructions(lib, scope, reviewSlots, override) +
-                    (await collect(rows, goal, term, t('en', 'zh') === 'zh', extras, graph)),
-                )
-              } catch (e) {
-                msg(errorText(e))
-              } finally {
-                wait(false)
+            <button
+              className="outline"
+              disabled={
+                !label.trim() ||
+                snaps.some((s) => s.name === label.trim()) ||
+                !rows.some((r) => r.mode !== 'Exclude') ||
+                rows.some((r) => r.mode !== 'Exclude' && r.target === 'WORK')
               }
-            }}
-          >
-            <Eye />
-            {busy ? '…' : t('Preview review', '预览评审')}
-          </button>
+              onClick={snapshot}
+            >
+              {t('Save snapshot', '保存快照')}
+            </button>
+          </div>
         </div>
-      </section>
-      {error && <p className="red">{error}</p>}
-    </fieldset>
+        <section className="panel">
+          <div className="bar">
+            <h2>Skills</h2>
+            <span className="grow" />
+            <small>{t('This review only · One combined report', '仅本次评审 · 合并为一份报告')}</small>
+          </div>
+          <div className="line">
+            {scanning
+              ? t('Analyzing dependencies…', '正在分析依赖…')
+              : graph
+                ? t('Dependency evidence', '依赖证据') +
+                  ' · ' +
+                  graph.source +
+                  ' · ' +
+                  graph.edges.length +
+                  (graph.warnings?.length ? ' · ' + t('Partial results', '部分结果') : '')
+                : t('No dependency data', '暂无依赖数据')}
+          </div>
+          {reviewSlots.map((slot) => (
+            <div key={slot} className="line skillLine">
+              <b>{t(modules[slot][0], modules[slot][1])}</b>
+              <Choices
+                slot={slot}
+                lib={lib}
+                ids={override[slot] ?? selection(lib, scope, slot)}
+                change={(ids) => configure({ ...override, [slot]: ids })}
+              />
+            </div>
+          ))}
+        </section>
+        <section className="panel padded">
+          <div className="bar">
+            <h2>{t('Review mode', '评审模式')}</h2>
+            <select
+              aria-label={t('Review mode', '评审模式')}
+              value={deep ? 'deep' : 'quick'}
+              onChange={(e) => setDeep(e.target.value === 'deep')}
+            >
+              <option value="quick">{t('Quick · one request', '快速评审 · 单次请求')}</option>
+              <option value="deep">{t('Deep · read-only agent', '深度评审 · 只读 Agent')}</option>
+            </select>
+          </div>
+          {deep && (
+            <p>
+              {t(
+                'Request up to two additional model-guided searches. Inspect each addition before sending.',
+                '可让模型提出最多两轮补充检索，每轮独立调用模型。新增源码经预览后再发送。',
+              )}
+            </p>
+          )}
+          <h2>{t('Business requirement', '业务要求')}</h2>
+          <textarea
+            rows={3}
+            maxLength={3000}
+            placeholder={t('What must continue working?', '哪些业务行为必须保持兼容？')}
+            value={goal}
+            onChange={(e) => setGoal(e.target.value)}
+          />
+          <input
+            value={term}
+            maxLength={120}
+            onChange={(e) => setTerm(e.target.value)}
+            placeholder={t(
+              'Optional symbol or API route to trace across repositories',
+              '跨仓搜索的方法名或接口路径，可选',
+            )}
+          />
+          <p>
+            {t(
+              'Cross-repository matches include nearby lines. Worktree searches use HEAD. Check the sample before sending.',
+              '跨仓检索包含命中行及附近源码。工作区检索使用 HEAD。发送前请核对样本。',
+            )}
+          </p>
+          <div className="actions">
+            {!ready && <small>{t('Select a changed range', '请选择包含变更的版本范围')}</small>}
+            <button
+              className="primary"
+              disabled={!ready || scanning || term.trim().length === 1}
+              onClick={async () => {
+                wait(true)
+                msg('')
+                try {
+                  const active = new AbortController()
+                  preparation.current = active
+                  const { prompt, ...details } = await collect(
+                    rows,
+                    goal,
+                    term,
+                    t('en', 'zh') === 'zh',
+                    extras,
+                    graph,
+                    pinned,
+                    active.signal,
+                  )
+                  active.signal.throwIfAborted()
+                  preview(instructions(lib, scope, reviewSlots, override) + prompt, { ...details, deep })
+                } catch (e) {
+                  msg(errorText(e))
+                } finally {
+                  wait(false)
+                }
+              }}
+            >
+              <Eye />
+              {busy ? '…' : t('Preview review', '预览评审')}
+            </button>
+          </div>
+        </section>
+        {error && <p className="red">{error}</p>}
+      </fieldset>
+    </>
   )
 }
 
@@ -397,12 +387,14 @@ export function Explore({ rows, preview }: { rows: Row[]; preview: (s: string) =
 }
 
 export function Preview({
+  draft,
   input,
   config,
   close,
   done,
   name,
 }: {
+  draft?: Draft
   input: string
   config: Config
   close: () => void
@@ -413,6 +405,39 @@ export function Preview({
     [text, set] = useState(input),
     [busy, wait] = useState(false),
     [error, msg] = useState('')
+  const [round, setRound] = useState(0)
+  const [sufficient, finish] = useState(false)
+  const controller = useRef<AbortController | null>(null)
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const invalid = !text.trim() || text.length > 65000
+  async function investigate() {
+    if (!draft?.deep || round >= 2 || invalid) return
+    const active = new AbortController()
+    controller.current = active
+    wait(true)
+    msg('')
+    try {
+      const queries = await window.mesh('plan', text)
+      active.signal.throwIfAborted()
+      if (!queries.length) {
+        finish(true)
+        return
+      }
+      const result = await trace(draft.scope, queries, Math.min(5500, 64000 - text.length), active.signal)
+      setRound(round + 1)
+      set(text + '\n\n## Agent · ' + (round + 1) + '\n' + result.text)
+      requestAnimationFrame(() => {
+        editor.current?.focus()
+        editor.current?.setSelectionRange(text.length, text.length)
+        if (editor.current) editor.current.scrollTop = editor.current.scrollHeight
+      })
+    } catch (e) {
+      msg(errorText(e))
+    } finally {
+      controller.current = null
+      wait(false)
+    }
+  }
   return (
     <div className="overlay">
       <section className="panel padded stack">
@@ -427,7 +452,49 @@ export function Preview({
             '请检查敏感内容。本地 Agent 也可能联网。输入和回复会以明文保存在本机。',
           )}
         </p>
-        <textarea className="mono" disabled={busy} value={text} onChange={(e) => set(e.target.value)} />
+        {draft && (
+          <details>
+            <summary>
+              {t('Initial diff coverage · full / partial / omitted', '初始差异覆盖 · 完整 / 截断 / 省略')}
+              {' · '}
+              {draft.coverage.reduce((n, c) => n + c.full, 0)} /{' '}
+              {draft.coverage.reduce((n, c) => n + c.partial, 0)} /{' '}
+              {draft.coverage.reduce((n, c) => n + c.omitted.length, 0)}
+            </summary>
+            {draft.coverage.map((c, i) => (
+              <div key={i}>
+                <b>{c.name}</b> · {c.full} / {c.partial} / {c.omitted.length}
+                {c.partial > 0 && (
+                  <div className="prose">
+                    {t('Partial', '截断')} · {c.truncated.join(' · ')}
+                  </div>
+                )}
+                <div className="prose">
+                  {t('Omitted', '省略')} · {c.omitted.slice(0, 40).join(' · ')}
+                  {c.omitted.length > 40 && ' …'}
+                </div>
+              </div>
+            ))}
+          </details>
+        )}
+        {draft?.deep && (
+          <small>
+            {t('Agent searches', 'Agent 补充检索')} · {round}/2 ·{' '}
+            {sufficient
+              ? t('No further queries proposed', '模型未提出更多检索词')
+              : t(
+                  'Each search sends this input. Review appended excerpts before the next request.',
+                  '每次检索会将当前输入发给模型。下次发送前请检查末尾追加的源码。',
+                )}
+          </small>
+        )}
+        <textarea
+          ref={editor}
+          className="mono"
+          disabled={busy}
+          value={text}
+          onChange={(e) => set(e.target.value)}
+        />
         <small className={text.length > 65000 ? 'red' : ''}>
           {text.length} / 65000{' '}
           {text.length > 65000 &&
@@ -436,13 +503,27 @@ export function Preview({
         {error && <p className="red">{error}</p>}
         <div className="actions">
           {busy ? (
-            <button onClick={() => window.mesh('cancel')}>{t('Cancel request', '取消请求')}</button>
+            <button
+              onClick={() => {
+                controller.current?.abort()
+                void window.mesh('cancel')
+              }}
+            >
+              {t('Cancel request', '取消请求')}
+            </button>
           ) : (
             <>
               <button onClick={close}>{t('Back', '返回')}</button>
+              {draft?.deep && !sufficient && round < 2 && (
+                <button className="outline" disabled={invalid || text.length > 63000} onClick={investigate}>
+                  {text.length > 63000
+                    ? t('Shorten to 63,000 first', '请先缩短至 63000 字符')
+                    : t('Send & search', '发送并补充检索')}
+                </button>
+              )}
               <button
                 className="primary"
-                disabled={!text.trim() || text.length > 65000}
+                disabled={invalid}
                 onClick={async () => {
                   wait(true)
                   try {

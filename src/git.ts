@@ -255,3 +255,36 @@ export async function manifests(dir: string, ref: string, refresh = false) {
   manifestCache.set(key, results)
   return results
 }
+
+// NUL separators keep paths containing colons unambiguous. Never follow a working-tree path.
+export async function excerpts(dir: string, ref: string, term: string) {
+  if (term.length < 2 || term.length > 120 || /[\x00-\x1f]/.test(term)) throw Error('Invalid search')
+  const raw = await git(
+    dir,
+    'grep',
+    '--no-textconv',
+    '-I',
+    '-z',
+    '-n',
+    '-F',
+    '-m',
+    '2',
+    '-C',
+    '5',
+    '-e',
+    term,
+    checkHash(ref),
+    '--',
+  )
+  const files = new Map<string, string[]>()
+  for (const line of raw.split('\n')) {
+    const [name, num, text] = line.split('\0')
+    if (!name.startsWith(ref + ':') || !/^\d+$/.test(num) || text === undefined) continue
+    const path = name.slice(ref.length + 1)
+    const lines = files.get(path) ?? []
+    lines.push(num + ' ' + text.slice(0, 360))
+    files.set(path, lines)
+    if (files.size > 100) break
+  }
+  return [...files].map(([path, lines]) => ({ path, text: lines.join('\n') }))
+}

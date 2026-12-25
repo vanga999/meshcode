@@ -24,6 +24,12 @@ pnpm dev
 4. Configure one connection in **Reviewers**. Use the absolute path to a trusted, signed-in Codex or Claude Code CLI, or enter an OpenAI-compatible base URL (including any version prefix), model ID, and optional API key. The app appends `/chat/completions`. Switching endpoints clears the stored key.
 5. Preview and edit the material before sending it. **Reports** saves the input and response locally and exports both to Markdown. **Explore** supports questions about search matches without a diff.
 
+## Quick and deep review
+
+Use **Prioritize changed files** to move important patches forward. Repositories share 32,000 patch characters in rotation, with up to 9,000 per file. Expand initial coverage in the preview to inspect full, partial and omitted counts before edits or follow-up searches.
+
+**Quick** searches selected commits locally for routes, event topics and symbols, then follows related identifiers. These text matches are leads. **Send & review** sends the edited sample once. **Deep** also offers **Send & search**. Each click sends the current preview to the model for up to three literal queries. The app searches only included commits and appends nearby lines for inspection. The model cannot choose repositories, revisions or commands. Inspect additions before sending again. Up to two successful search rounds are available per preview. Retries can incur extra charges. Only the final request and response are saved to the report.
+
 **Privacy and limits.** CLI tools may use cloud services. Use only trusted repositories and executables. Inspect every preview for secrets. API keys use Electron secure storage, while review inputs and reports are stored as local plaintext. The app samples patches and searches pinned commits for text matches. Working tree searches use HEAD. Dependency maps match declarations in up to 60 npm, Maven, and Go manifests per repository. Verify inferred calls and AI citations manually.
 
 Run `pnpm test` for automated tests and `pnpm build` for type checking and the desktop build.

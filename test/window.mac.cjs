@@ -18,6 +18,10 @@ ipcMain.handle = (name, handler) => {
 const reply = Promise.withResolvers()
 let signal
 global.fetch = async (_, options) => {
+  const prompt = JSON.parse(options.body).messages.at(-1).content
+  if (prompt.includes('Evidence planning phase')) {
+    return Response.json({ choices: [{ message: { content: '{"search":["submit"]}' } }] })
+  }
   signal = options.signal
   return reply.promise
 }
@@ -28,6 +32,8 @@ app.once('browser-window-created', async (_, win) => {
     await once(contents, 'did-finish-load')
     const call = (name, input) => request({ sender: contents, senderFrame: contents.mainFrame }, name, input)
     await call('save', { kind: 'API', model: 'mock', address: 'http://localhost' })
+    assert.deepEqual(await call('plan', 'Find caller'), ['submit'])
+    assert.equal(call('reports').length, 0)
     const review = call('review', { name: 'Background test', prompt: 'sample' })
     win.close()
     assert.equal(win.isDestroyed(), false)
